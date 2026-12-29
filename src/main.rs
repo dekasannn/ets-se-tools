@@ -1260,6 +1260,9 @@ impl App {
             Act::SkillBar(i, j) => {
                 let j = j as i32;
                 self.bars[i] = if self.bars[i] == j + 1 { j } else { j + 1 };
+                // Each click saves the skills at once and opens the Skills
+                // screen in the game; the level stays as it was.
+                self.apply_skills();
             }
             Act::SaveSkills => self.apply_skills(),
             Act::ApplyPoints => self.apply_points(),

@@ -233,6 +233,9 @@ pub struct SaveState {
     pub skill_values: [i32; 6],
     /// Spare skill points (level minus the points spent in the 6 skills).
     pub points_left: i32,
+    /// XP from before "Points left to spend" changed the level. The next
+    /// skill save puts the level back to that value.
+    xp_before_points: Option<i64>,
     pub garages: Vec<GarageInfo>,
 }
 
@@ -249,6 +252,7 @@ impl SaveState {
             skills_ok: false,
             skill_values: [0; 6],
             points_left: 0,
+            xp_before_points: None,
             garages: Vec::new(),
         }
     }
@@ -428,6 +432,7 @@ impl SaveState {
             })
             .into_owned();
         self.parse();
+        self.xp_before_points = None;
         self.unlock_skills_screen();
         Ok(())
     }
@@ -455,6 +460,7 @@ impl SaveState {
         if target == self.level {
             return Ok(());
         }
+        let xp_before = self.xp;
         let v = XP_TABLE[target as usize];
         self.text = XP_RE
             .replacen(&self.text, 1, |c: &regex::Captures| {
@@ -462,6 +468,9 @@ impl SaveState {
             })
             .into_owned();
         self.parse();
+        if self.xp != xp_before {
+            self.xp_before_points = Some(xp_before);
+        }
         self.unlock_skills_screen();
         Ok(())
     }
@@ -487,6 +496,18 @@ impl SaveState {
         }
         self.text.replace_range(start..end, &block);
         self.parse();
+        // Saving skills puts the level back to what it was before
+        // "Points left to spend" raised it; the Skills screen stays open.
+        if let Some(old_xp) = self.xp_before_points.take() {
+            if XP_RE.find_iter(&self.text).count() == 1 {
+                self.text = XP_RE
+                    .replacen(&self.text, 1, |c: &regex::Captures| {
+                        format!("{}{}", &c[1], old_xp)
+                    })
+                    .into_owned();
+                self.parse();
+            }
+        }
         self.unlock_skills_screen();
         Ok(())
     }
@@ -722,5 +743,36 @@ mod tests {
         let mut st = SaveState::new(PathBuf::from("game.sii"), src.to_string());
         assert!(st.unlock_map().is_err());
         assert_eq!(st.text, src);
+    }
+
+    #[test]
+    fn max_skills_keep_and_restore_level() {
+        let skills_on = " adr: 63\r\n long_dist: 6\r\n heavy: 6\r\n fragile: 6\r\n urgent: 6\r\n mechanical: 6\r\n";
+        let skills_off = " adr: 0\r\n long_dist: 0\r\n heavy: 0\r\n fragile: 0\r\n urgent: 0\r\n mechanical: 0\r\n";
+        let all_max = [6, 6, 6, 6, 6, 6];
+        // Level 30 with 6/6 everywhere, Skills screen still locked.
+        let src = format!("SiiNunit\r\n{{\r\neconomy : _nameless.1 {{\r\n experience_points: {}\r\n{} screen_access_list: 2\r\n screen_access_list[0]: \"screen.skills\"\r\n screen_access_list[1]: \"screen.bank\"\r\n}}\r\n}}\r\n", XP_TABLE[30], skills_on);
+        let mut st = SaveState::new(PathBuf::from("game.sii"), src);
+        st.parse();
+        assert_eq!((st.level, st.points_left), (30, 0));
+        // "Points left to spend" raises the level...
+        st.set_points_left(1).unwrap();
+        assert_eq!((st.level, st.points_left), (37, 1));
+        // ...then 6/6 saves puts the level back and opens the Skills screen.
+        st.set_skills(&all_max).unwrap();
+        assert_eq!(st.skill_values, all_max);
+        assert_eq!((st.level, st.xp, st.points_left), (30, XP_TABLE[30], 0));
+        assert!(!st.text.contains("\"screen.skills\""));
+        // A later skill change keeps that level.
+        st.set_skills(&[5, 6, 6, 6, 6, 6]).unwrap();
+        assert_eq!((st.level, st.xp), (30, XP_TABLE[30]));
+        // A save at level 10 with no skill keeps level 10 when skills go to 6/6.
+        let src2 = format!("SiiNunit\r\n{{\r\neconomy : _nameless.1 {{\r\n experience_points: {}\r\n{} screen_access_list: 1\r\n screen_access_list[0]: \"screen.skills\"\r\n}}\r\n}}\r\n", XP_TABLE[10], skills_off);
+        let mut st2 = SaveState::new(PathBuf::from("game.sii"), src2);
+        st2.parse();
+        st2.set_skills(&all_max).unwrap();
+        assert_eq!(st2.skill_values, all_max);
+        assert_eq!((st2.level, st2.xp, st2.points_left), (10, XP_TABLE[10], 0));
+        assert!(!st2.text.contains("\"screen.skills\""));
     }
 }
