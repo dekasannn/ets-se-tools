@@ -231,11 +231,6 @@ pub struct SaveState {
     pub level: i32,
     pub skills_ok: bool,
     pub skill_values: [i32; 6],
-    /// Spare skill points (level minus the points spent in the 6 skills).
-    pub points_left: i32,
-    /// XP from before "Points left to spend" changed the level. The next
-    /// skill save puts the level back to that value.
-    xp_before_points: Option<i64>,
     pub garages: Vec<GarageInfo>,
 }
 
@@ -251,8 +246,6 @@ impl SaveState {
             level: 0,
             skills_ok: false,
             skill_values: [0; 6],
-            points_left: 0,
-            xp_before_points: None,
             garages: Vec::new(),
         }
     }
@@ -304,14 +297,6 @@ impl SaveState {
                     };
                 }
             }
-        }
-
-        // The game gives 1 point per level; spare points are the level
-        // minus the total spent in the 6 skills.
-        self.points_left = 0;
-        if self.skills_ok && self.xp_ok {
-            let spent: i32 = self.skill_values.iter().sum();
-            self.points_left = (self.level - spent).max(0);
         }
 
         self.garages.clear();
@@ -432,45 +417,6 @@ impl SaveState {
             })
             .into_owned();
         self.parse();
-        self.xp_before_points = None;
-        self.unlock_skills_screen();
-        Ok(())
-    }
-
-    /// Sets the spare skill points to spend: the level (so the XP) is
-    /// adjusted so that level - points spent = `left`. At least 1 spare
-    /// point unlocks the in-game Skills menu.
-    pub fn set_points_left(&mut self, left: i32) -> Result<(), String> {
-        if XP_RE.find_iter(&self.text).count() != 1 {
-            return Err(
-                "experience_points line not found or duplicated. Nothing was changed.".into(),
-            );
-        }
-        if !self.skills_ok {
-            return Err("Skills unreadable in this save. Nothing was changed.".into());
-        }
-        let spent: i32 = self.skill_values.iter().sum();
-        let target = spent + left.max(0);
-        if target > 150 {
-            return Err(format!(
-                "Too many points: {} max with these skills (level 150). Nothing was changed.",
-                150 - spent
-            ));
-        }
-        if target == self.level {
-            return Ok(());
-        }
-        let xp_before = self.xp;
-        let v = XP_TABLE[target as usize];
-        self.text = XP_RE
-            .replacen(&self.text, 1, |c: &regex::Captures| {
-                format!("{}{}", &c[1], v)
-            })
-            .into_owned();
-        self.parse();
-        if self.xp != xp_before {
-            self.xp_before_points = Some(xp_before);
-        }
         self.unlock_skills_screen();
         Ok(())
     }
@@ -496,18 +442,6 @@ impl SaveState {
         }
         self.text.replace_range(start..end, &block);
         self.parse();
-        // Saving skills puts the level back to what it was before
-        // "Points left to spend" raised it; the Skills screen stays open.
-        if let Some(old_xp) = self.xp_before_points.take() {
-            if XP_RE.find_iter(&self.text).count() == 1 {
-                self.text = XP_RE
-                    .replacen(&self.text, 1, |c: &regex::Captures| {
-                        format!("{}{}", &c[1], old_xp)
-                    })
-                    .into_owned();
-                self.parse();
-            }
-        }
         self.unlock_skills_screen();
         Ok(())
     }
@@ -703,30 +637,12 @@ mod tests {
     }
 
     #[test]
-    fn set_points_left_raises_level() {
-        let src = "SiiNunit\r\n{\r\neconomy : _nameless.1 {\r\n experience_points: 0\r\n adr: 3\r\n long_dist: 2\r\n heavy: 0\r\n fragile: 0\r\n urgent: 0\r\n mechanical: 0\r\n}\r\n}\r\n";
-        let mut st = SaveState::new(PathBuf::from("game.sii"), src.to_string());
-        st.parse();
-        assert!(st.skills_ok && st.xp_ok);
-        assert_eq!((st.level, st.points_left), (0, 0));
-        st.set_points_left(2).unwrap();
-        assert_eq!(st.xp, XP_TABLE[6]);
-        assert_eq!((st.level, st.points_left), (6, 2));
-        assert_eq!(st.skill_values, [2, 2, 0, 0, 0, 0]);
-        let err = st.set_points_left(147).unwrap_err();
-        assert!(err.contains("Too many points"));
-        st.set_points_left(0).unwrap();
-        assert_eq!((st.level, st.points_left), (4, 0));
-        assert_eq!(st.xp, XP_TABLE[4]);
-    }
-
-    #[test]
     fn skills_screen_comes_off_screen_access_list() {
         let src = "SiiNunit\r\n{\r\neconomy : _nameless.1 {\r\n experience_points: 0\r\n adr: 63\r\n long_dist: 6\r\n heavy: 6\r\n fragile: 6\r\n urgent: 6\r\n mechanical: 6\r\n screen_access_list: 3\r\n screen_access_list[0]: \"screen.skills\"\r\n screen_access_list[1]: \"screen.bus.skills\"\r\n screen_access_list[2]: \"screen.bank\"\r\n}\r\n}\r\n";
         let mut st = SaveState::new(PathBuf::from("game.sii"), src.to_string());
         st.parse();
         assert!(st.text.contains("screen_access_list: 3\r\n"));
-        st.set_points_left(1).unwrap();
+        st.set_skills(&[6; 6]).unwrap();
         assert!(!st.text.contains("\"screen.skills\""));
         assert!(st.text.contains("screen_access_list: 2\r\n screen_access_list[0]: \"screen.bus.skills\"\r\n screen_access_list[1]: \"screen.bank\"\r\n"));
         // A save with no XP and no skill keeps the screen locked.
@@ -746,7 +662,7 @@ mod tests {
     }
 
     #[test]
-    fn max_skills_keep_and_restore_level() {
+    fn max_skills_keep_level_and_open_screen() {
         let skills_on = " adr: 63\r\n long_dist: 6\r\n heavy: 6\r\n fragile: 6\r\n urgent: 6\r\n mechanical: 6\r\n";
         let skills_off = " adr: 0\r\n long_dist: 0\r\n heavy: 0\r\n fragile: 0\r\n urgent: 0\r\n mechanical: 0\r\n";
         let all_max = [6, 6, 6, 6, 6, 6];
@@ -754,14 +670,11 @@ mod tests {
         let src = format!("SiiNunit\r\n{{\r\neconomy : _nameless.1 {{\r\n experience_points: {}\r\n{} screen_access_list: 2\r\n screen_access_list[0]: \"screen.skills\"\r\n screen_access_list[1]: \"screen.bank\"\r\n}}\r\n}}\r\n", XP_TABLE[30], skills_on);
         let mut st = SaveState::new(PathBuf::from("game.sii"), src);
         st.parse();
-        assert_eq!((st.level, st.points_left), (30, 0));
-        // "Points left to spend" raises the level...
-        st.set_points_left(1).unwrap();
-        assert_eq!((st.level, st.points_left), (37, 1));
-        // ...then 6/6 saves puts the level back and opens the Skills screen.
+        assert_eq!((st.level, st.xp), (30, XP_TABLE[30]));
+        // Saving 6/6 keeps the level as it was and opens the Skills screen.
         st.set_skills(&all_max).unwrap();
         assert_eq!(st.skill_values, all_max);
-        assert_eq!((st.level, st.xp, st.points_left), (30, XP_TABLE[30], 0));
+        assert_eq!((st.level, st.xp), (30, XP_TABLE[30]));
         assert!(!st.text.contains("\"screen.skills\""));
         // A later skill change keeps that level.
         st.set_skills(&[5, 6, 6, 6, 6, 6]).unwrap();
@@ -772,7 +685,7 @@ mod tests {
         st2.parse();
         st2.set_skills(&all_max).unwrap();
         assert_eq!(st2.skill_values, all_max);
-        assert_eq!((st2.level, st2.xp, st2.points_left), (10, XP_TABLE[10], 0));
+        assert_eq!((st2.level, st2.xp), (10, XP_TABLE[10]));
         assert!(!st2.text.contains("\"screen.skills\""));
     }
 }
