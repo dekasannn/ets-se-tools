@@ -231,6 +231,8 @@ pub struct SaveState {
     pub level: i32,
     pub skills_ok: bool,
     pub skill_values: [i32; 6],
+    /// Spare skill points (level minus the points spent in the 6 skills).
+    pub points_left: i32,
     pub garages: Vec<GarageInfo>,
 }
 
@@ -246,6 +248,7 @@ impl SaveState {
             level: 0,
             skills_ok: false,
             skill_values: [0; 6],
+            points_left: 0,
             garages: Vec::new(),
         }
     }
@@ -299,6 +302,14 @@ impl SaveState {
             }
         }
 
+        // The game gives 1 point per level; spare points are the level
+        // minus the total spent in the 6 skills.
+        self.points_left = 0;
+        if self.skills_ok && self.xp_ok {
+            let spent: i32 = self.skill_values.iter().sum();
+            self.points_left = (self.level - spent).max(0);
+        }
+
         self.garages.clear();
         for g in GARAGE_RE.captures_iter(&self.text) {
             let full = g.get(0).unwrap().as_str();
@@ -325,6 +336,85 @@ impl SaveState {
         Ok(())
     }
 
+    /// Opens the in-game Skills screen: the game keeps `screen.skills` in
+    /// `economy.screen_access_list` until the career first levels up while
+    /// driving. When the career has any XP or any skill, the entry is removed
+    /// here (as the game does when it levels up) and the list is renumbered.
+    fn unlock_skills_screen(&mut self) {
+        let has_career = self.xp > 0 || self.skill_values.iter().any(|&v| v > 0);
+        if !has_career {
+            return;
+        }
+        let Some(m) = ECO_RE.find(&self.text) else {
+            return;
+        };
+        let (s, e) = (m.start(), m.end());
+        let block = self.text[s..e].to_string();
+        let mut removed = 0usize;
+        let mut rebuilt = String::new();
+        for raw in block.split_inclusive('\n') {
+            let content = raw.trim_end_matches('\n').trim_end_matches('\r');
+            let ending = if raw.ends_with("\r\n") {
+                "\r\n"
+            } else if raw.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            if let Some(rest) = content.strip_prefix(" screen_access_list[") {
+                if let Some(pos) = rest.find("]: ") {
+                    if rest[pos + 3..].trim().trim_matches('"') == "screen.skills" {
+                        removed += 1;
+                        continue;
+                    }
+                }
+            }
+            rebuilt.push_str(content);
+            rebuilt.push_str(ending);
+        }
+        if removed == 0 {
+            return;
+        }
+        let mut idx = 0usize;
+        let mut fixed = String::new();
+        for raw in rebuilt.split_inclusive('\n') {
+            let content = raw.trim_end_matches('\n').trim_end_matches('\r');
+            let ending = if raw.ends_with("\r\n") {
+                "\r\n"
+            } else if raw.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            if let Some(rest) = content.strip_prefix(" screen_access_list[") {
+                if let Some(pos) = rest.find("]: ") {
+                    fixed.push_str(&format!(
+                        " screen_access_list[{}]: {}{}",
+                        idx,
+                        &rest[pos + 3..],
+                        ending
+                    ));
+                    idx += 1;
+                    continue;
+                }
+            }
+            if let Some(rest) = content.strip_prefix(" screen_access_list: ") {
+                if let Ok(n) = rest.trim().parse::<usize>() {
+                    fixed.push_str(&format!(
+                        " screen_access_list: {}{}",
+                        n.saturating_sub(removed),
+                        ending
+                    ));
+                    continue;
+                }
+            }
+            fixed.push_str(content);
+            fixed.push_str(ending);
+        }
+        self.text.replace_range(s..e, &fixed);
+        self.parse();
+    }
+
     pub fn set_level(&mut self, level: i32) -> Result<(), String> {
         if XP_RE.find_iter(&self.text).count() != 1 {
             return Err(
@@ -338,6 +428,41 @@ impl SaveState {
             })
             .into_owned();
         self.parse();
+        self.unlock_skills_screen();
+        Ok(())
+    }
+
+    /// Sets the spare skill points to spend: the level (so the XP) is
+    /// adjusted so that level - points spent = `left`. At least 1 spare
+    /// point unlocks the in-game Skills menu.
+    pub fn set_points_left(&mut self, left: i32) -> Result<(), String> {
+        if XP_RE.find_iter(&self.text).count() != 1 {
+            return Err(
+                "experience_points line not found or duplicated. Nothing was changed.".into(),
+            );
+        }
+        if !self.skills_ok {
+            return Err("Skills unreadable in this save. Nothing was changed.".into());
+        }
+        let spent: i32 = self.skill_values.iter().sum();
+        let target = spent + left.max(0);
+        if target > 150 {
+            return Err(format!(
+                "Too many points: {} max with these skills (level 150). Nothing was changed.",
+                150 - spent
+            ));
+        }
+        if target == self.level {
+            return Ok(());
+        }
+        let v = XP_TABLE[target as usize];
+        self.text = XP_RE
+            .replacen(&self.text, 1, |c: &regex::Captures| {
+                format!("{}{}", &c[1], v)
+            })
+            .into_owned();
+        self.parse();
+        self.unlock_skills_screen();
         Ok(())
     }
 
@@ -362,6 +487,7 @@ impl SaveState {
         }
         self.text.replace_range(start..end, &block);
         self.parse();
+        self.unlock_skills_screen();
         Ok(())
     }
 
@@ -553,6 +679,41 @@ mod tests {
         let err = st.unlock_map().unwrap_err();
         assert!(err.contains("Inconsistent"));
         assert_eq!(st.text, bad);
+    }
+
+    #[test]
+    fn set_points_left_raises_level() {
+        let src = "SiiNunit\r\n{\r\neconomy : _nameless.1 {\r\n experience_points: 0\r\n adr: 3\r\n long_dist: 2\r\n heavy: 0\r\n fragile: 0\r\n urgent: 0\r\n mechanical: 0\r\n}\r\n}\r\n";
+        let mut st = SaveState::new(PathBuf::from("game.sii"), src.to_string());
+        st.parse();
+        assert!(st.skills_ok && st.xp_ok);
+        assert_eq!((st.level, st.points_left), (0, 0));
+        st.set_points_left(2).unwrap();
+        assert_eq!(st.xp, XP_TABLE[6]);
+        assert_eq!((st.level, st.points_left), (6, 2));
+        assert_eq!(st.skill_values, [2, 2, 0, 0, 0, 0]);
+        let err = st.set_points_left(147).unwrap_err();
+        assert!(err.contains("Too many points"));
+        st.set_points_left(0).unwrap();
+        assert_eq!((st.level, st.points_left), (4, 0));
+        assert_eq!(st.xp, XP_TABLE[4]);
+    }
+
+    #[test]
+    fn skills_screen_comes_off_screen_access_list() {
+        let src = "SiiNunit\r\n{\r\neconomy : _nameless.1 {\r\n experience_points: 0\r\n adr: 63\r\n long_dist: 6\r\n heavy: 6\r\n fragile: 6\r\n urgent: 6\r\n mechanical: 6\r\n screen_access_list: 3\r\n screen_access_list[0]: \"screen.skills\"\r\n screen_access_list[1]: \"screen.bus.skills\"\r\n screen_access_list[2]: \"screen.bank\"\r\n}\r\n}\r\n";
+        let mut st = SaveState::new(PathBuf::from("game.sii"), src.to_string());
+        st.parse();
+        assert!(st.text.contains("screen_access_list: 3\r\n"));
+        st.set_points_left(1).unwrap();
+        assert!(!st.text.contains("\"screen.skills\""));
+        assert!(st.text.contains("screen_access_list: 2\r\n screen_access_list[0]: \"screen.bus.skills\"\r\n screen_access_list[1]: \"screen.bank\"\r\n"));
+        // A save with no XP and no skill keeps the screen locked.
+        let fresh = src.replace(" adr: 63\r\n long_dist: 6\r\n heavy: 6\r\n fragile: 6\r\n urgent: 6\r\n mechanical: 6\r\n", " adr: 0\r\n long_dist: 0\r\n heavy: 0\r\n fragile: 0\r\n urgent: 0\r\n mechanical: 0\r\n");
+        let mut f = SaveState::new(PathBuf::from("game.sii"), fresh);
+        f.parse();
+        f.set_skills(&[0; 6]).unwrap();
+        assert!(f.text.contains("\"screen.skills\""));
     }
 
     #[test]

@@ -623,6 +623,7 @@ enum Act {
     UnlockMap,
     SkillBar(usize, usize),
     SaveSkills,
+    ApplyPoints,
     GarageRow(usize),
     GarageAll,
     BuyGarages,
@@ -656,6 +657,8 @@ struct App {
     level_input: String,
     level_prev: String,
     bars: [i32; 6],
+    points_input: String,
+    points_prev: String,
     gar_checks: Vec<bool>,
     gar_buy_large: bool,
     tg_dev: bool,
@@ -689,6 +692,8 @@ impl App {
             level_input: String::new(),
             level_prev: String::new(),
             bars: [0; 6],
+            points_input: String::new(),
+            points_prev: String::new(),
             gar_checks: Vec::new(),
             gar_buy_large: false,
             tg_dev: false,
@@ -863,6 +868,8 @@ impl App {
         self.level_input = st.level.to_string();
         self.level_prev = self.level_input.clone();
         self.bars = st.skill_values;
+        self.points_input = st.points_left.to_string();
+        self.points_prev = self.points_input.clone();
         self.gar_checks = vec![false; st.garages.len()];
         self.gar_scroll = 0;
         self.gar_accum = 0.0;
@@ -875,14 +882,17 @@ impl App {
                 st.level,
                 st.skill_values,
                 st.garages.len(),
+                st.points_left,
             )
         });
-        if let Some((m, l, b, gn)) = snap {
+        if let Some((m, l, b, gn, pl)) = snap {
             self.money_input = m.to_string();
             self.money_prev = self.money_input.clone();
             self.level_input = l.to_string();
             self.level_prev = self.level_input.clone();
             self.bars = b;
+            self.points_input = pl.to_string();
+            self.points_prev = self.points_input.clone();
             if self.gar_checks.len() != gn {
                 self.gar_checks = vec![false; gn];
             }
@@ -1015,6 +1025,28 @@ impl App {
             return;
         }
         self.commit("Skills saved");
+    }
+
+    fn apply_points(&mut self) {
+        if !self.guard_running() {
+            return;
+        }
+        let v: i32 = match self.points_input.trim().parse() {
+            Ok(v) if (0..=150).contains(&v) => v,
+            _ => {
+                self.fail("Invalid number of points (0 to 150).".to_string());
+                return;
+            }
+        };
+        let res = match self.state.as_mut() {
+            Some(st) => st.set_points_left(v),
+            None => return,
+        };
+        if let Err(err) = res {
+            self.fail(err);
+            return;
+        }
+        self.commit(&format!("Left skill points saved: {}", v));
     }
 
     fn apply_buy(&mut self) {
@@ -1230,6 +1262,7 @@ impl App {
                 self.bars[i] = if self.bars[i] == j + 1 { j } else { j + 1 };
             }
             Act::SaveSkills => self.apply_skills(),
+            Act::ApplyPoints => self.apply_points(),
             Act::GarageRow(i) => {
                 let ok = self
                     .state
@@ -2123,7 +2156,7 @@ impl App {
 
     // --- Onglet Compétences -------------------------------------------------
 
-    fn draw_skills(&mut self, ui: &egui::Ui, p: &Painter, o: Pos2, act: &mut Option<Act>) {
+    fn draw_skills(&mut self, ui: &mut egui::Ui, p: &Painter, o: Pos2, act: &mut Option<Act>) {
         let x0 = CONTENT_X;
         let x1 = self.w - CONTENT_R;
         let cw = x1 - x0;
@@ -2147,7 +2180,7 @@ impl App {
         } else if !skills_ok {
             "Skills unreadable in this save."
         } else {
-            "Click a segment to set the level. Click it again to lower it."
+            "Click a segment to set the level. Click it again to lower it. Spare points unlock the in-game Skills menu."
         };
         p.text(
             Pos2::new(r.min.x + 22.0, r.min.y + 57.0),
@@ -2211,6 +2244,72 @@ impl App {
                 if skills_ok { TEXT_DIM } else { TEXT_MUTED },
             );
         }
+        // Spare skill points to spend (unlocks the in-game Skills menu)
+        let row_y = r.max.y - 18.0 - 40.0;
+        let p_ok = has_state && skills_ok;
+        let lbl_x = r.min.x + 23.0;
+        p.text(
+            Pos2::new(lbl_x, row_y + 20.0),
+            Align2::LEFT_CENTER,
+            "Points left to spend",
+            prop(14.0),
+            if p_ok { TEXT } else { TEXT_MUTED },
+        );
+        let pir = Rect::from_min_size(Pos2::new(lbl_x + 168.0, row_y), Vec2::new(70.0, 40.0));
+        p.rect_filled(pir, 10.0, INPUT_BG);
+        p.rect_stroke(pir, 10.0, Stroke::new(1.0_f32, INPUT_BORDER));
+        if p_ok {
+            let inner = Rect::from_min_size(pir.min + Vec2::new(14.0, 8.0), Vec2::new(42.0, 24.0));
+            let changed = ui
+                .put(
+                    inner,
+                    egui::TextEdit::singleline(&mut self.points_input)
+                        .frame(false)
+                        .font(prop(14.5))
+                        .text_color(TEXT),
+                )
+                .changed();
+            if changed {
+                sanitize_digits(&mut self.points_input, &mut self.points_prev, 3, 150);
+            }
+        } else {
+            p.text(pir.center(), Align2::CENTER_CENTER, "-", prop(14.5), TEXT_MUTED);
+        }
+        let pb = Rect::from_min_size(Pos2::new(pir.max.x + 10.0, row_y), Vec2::new(96.0, 40.0));
+        let pbh = p_ok && Self::hov(ui, pb);
+        p.rect_filled(
+            pb,
+            10.0,
+            if !p_ok {
+                BTN_DIM
+            } else if pbh {
+                ACCENT_HOVER
+            } else {
+                ACCENT
+            },
+        );
+        p.text(
+            pb.center(),
+            Align2::CENTER_CENTER,
+            "Save points",
+            bold(13.5),
+            if p_ok {
+                DARK_ON_ACCENT
+            } else {
+                Color32::from_rgb(37, 35, 58)
+            },
+        );
+        if p_ok && Self::hit(ui, pb) {
+            *act = Some(Act::ApplyPoints);
+        }
+        let cur_left = self.state.as_ref().map_or(0, |s| s.points_left);
+        p.text(
+            Pos2::new(pb.max.x + 14.0, row_y + 20.0),
+            Align2::LEFT_CENTER,
+            &format!("Currently {} left", cur_left),
+            prop(12.5),
+            TEXT_MUTED,
+        );
         // Bouton enregistrer
         let bw = 226.0;
         let btn = Rect::from_min_size(
