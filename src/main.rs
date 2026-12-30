@@ -66,11 +66,12 @@ const HERO_RAW: &[u8] = include_bytes!("../assets/icons/hero.raw");
 const FLOPPY_MASK: &[u8] = include_bytes!("../assets/icons/floppy.raw");
 const LOCK_MASK: &[u8] = include_bytes!("../assets/icons/lock.raw");
 const REFRESH_MASK: &[u8] = include_bytes!("../assets/icons/refresh.raw");
-const TAB_MASK: [&[u8]; 4] = [
+const TAB_MASK: [&[u8]; 5] = [
     include_bytes!("../assets/icons/tab0.raw"),
     include_bytes!("../assets/icons/tab1.raw"),
     include_bytes!("../assets/icons/tab2.raw"),
     include_bytes!("../assets/icons/tab3.raw"),
+    include_bytes!("../assets/icons/tab4.raw"),
 ];
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -152,7 +153,7 @@ struct Tex {
     floppy: [TextureHandle; 2],
     lock: [TextureHandle; 2],
     refresh: [TextureHandle; 2],
-    tabs: [[TextureHandle; 3]; 4],
+    tabs: [[TextureHandle; 3]; 5],
 }
 
 impl Tex {
@@ -191,6 +192,11 @@ impl Tex {
                 tex_mask(ctx, "tb3n", TAB_MASK[3], 20, 20, TEXT_DIM),
                 tex_mask(ctx, "tb3h", TAB_MASK[3], 20, 20, TEXT),
                 tex_mask(ctx, "tb3a", TAB_MASK[3], 20, 20, ACCENT),
+            ],
+            [
+                tex_mask(ctx, "tb4n", TAB_MASK[4], 20, 20, TEXT_DIM),
+                tex_mask(ctx, "tb4h", TAB_MASK[4], 20, 20, TEXT),
+                tex_mask(ctx, "tb4a", TAB_MASK[4], 20, 20, ACCENT),
             ],
         ];
         Tex {
@@ -1375,6 +1381,8 @@ impl App {
             0 => self.draw_profil(ui, &cp, o, &mut act),
             1 => self.draw_skills(ui, &cp, o, &mut act),
             2 => self.draw_garages(ui, &cp, o, &mut act),
+            3 => self.draw_settings(ui, &cp, o, &mut act),
+            4 => self.draw_unlock_map(ui, &cp, o, &mut act),
             _ => self.draw_settings(ui, &cp, o, &mut act),
         }
         self.draw_status(&p, o);
@@ -1425,16 +1433,16 @@ impl App {
             TEXT_DIM,
         );
         // Onglets
-        let labels = ["Profile", "Skills", "Garages", "Settings"];
-        let mut widths = [0.0f32; 4];
+        let labels = ["Profile", "Skills", "Garages", "Settings", "Unlock map"];
+        let mut widths = [0.0f32; 5];
         let mut total = 0.0f32;
-        for i in 0..4 {
+        for i in 0..5 {
             widths[i] = 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, true) + 15.0;
-            total += widths[i] + if i < 3 { 4.0 } else { 0.0 };
+            total += widths[i] + if i < 4 { 4.0 } else { 0.0 };
         }
         let mut tx = ((w - total) / 2.0 + 65.0).max(160.0);
         let ty = 14.0;
-        for i in 0..4 {
+        for i in 0..5 {
             let tr = Rect::from_min_size(o + Vec2::new(tx, ty), Vec2::new(widths[i], 46.0));
             let active = self.tab == i;
             let hover = !active && Self::hov(ui, tr);
@@ -1543,11 +1551,11 @@ impl App {
 
     /// Centre du bouton d'aide « i », juste à droite de l'onglet Paramètres.
     fn info_center(&self, p: &Painter, o: Pos2) -> Pos2 {
-        let labels = ["Profile", "Skills", "Garages", "Settings"];
+        let labels = ["Profile", "Skills", "Garages", "Settings", "Unlock map"];
         let mut total = 0.0f32;
-        for i in 0..4 {
+        for i in 0..5 {
             total += 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, true) + 15.0;
-            if i < 3 {
+            if i < 4 {
                 total += 4.0;
             }
         }
@@ -1823,25 +1831,6 @@ impl App {
             bold(17.0),
             TEXT,
         );
-        if self.state.is_some() {
-            let bw = 186.0;
-            let btn = Rect::from_min_size(
-                Pos2::new(x1 - 22.0 - bw, fr.min.y + 24.0),
-                Vec2::new(bw, 38.0),
-            );
-            let bh = Self::hov(ui, btn);
-            p.rect_filled(btn, 10.0, if bh { ACCENT_HOVER } else { ACCENT });
-            p.text(
-                btn.center(),
-                Align2::CENTER_CENTER,
-                "Unlock map",
-                bold(13.5),
-                DARK_ON_ACCENT,
-            );
-            if Self::hit(ui, btn) {
-                *act = Some(Act::UnlockMap);
-            }
-        }
         if let Some(st) = &self.state {
             let rel = {
                 let comps: Vec<String> = st
@@ -1885,6 +1874,59 @@ impl App {
         } else {
             p.text(
                 Pos2::new(fr.min.x + 26.0, fr.min.y + 88.0),
+                Align2::LEFT_CENTER,
+                "No save selected.",
+                prop(14.0),
+                TEXT_MUTED,
+            );
+        }
+    }
+
+    fn draw_unlock_map(&mut self, ui: &mut egui::Ui, p: &Painter, o: Pos2, act: &mut Option<Act>) {
+        let x0 = CONTENT_X;
+        let x1 = self.w - CONTENT_R;
+        let cw = x1 - x0;
+        let fy = CARD_TOP;
+        let fh = (self.h - STATUS_H - 22.0 - fy).max(120.0);
+        let fr = Rect::from_min_size(o + Vec2::new(x0, fy), Vec2::new(cw, fh));
+        p.rect_filled(fr, 16.0, CARD);
+        p.rect_stroke(fr, 16.0, Stroke::new(1.0_f32, CARD_BORDER));
+        icon_file(p, Pos2::new(fr.min.x + 36.0, fr.min.y + 44.0), 18.0, ACCENT);
+        p.text(
+            Pos2::new(fr.min.x + 54.0, fr.min.y + 44.0),
+            Align2::LEFT_CENTER,
+            "Unlock map",
+            bold(17.0),
+            TEXT,
+        );
+        if self.state.is_some() {
+            let bw = 186.0;
+            let btn = Rect::from_min_size(
+                Pos2::new(fr.min.x + 26.0, fr.min.y + 90.0),
+                Vec2::new(bw, 38.0),
+            );
+            let bh = Self::hov(ui, btn);
+            p.rect_filled(btn, 10.0, if bh { ACCENT_HOVER } else { ACCENT });
+            p.text(
+                btn.center(),
+                Align2::CENTER_CENTER,
+                "Unlock map",
+                bold(13.5),
+                DARK_ON_ACCENT,
+            );
+            if Self::hit(ui, btn) {
+                *act = Some(Act::UnlockMap);
+            }
+            p.text(
+                Pos2::new(fr.min.x + 26.0, fr.min.y + 140.0),
+                Align2::LEFT_CENTER,
+                "Unlocks every city, dealer and agency on the map.",
+                prop(13.0),
+                TEXT_MUTED,
+            );
+        } else {
+            p.text(
+                Pos2::new(fr.min.x + 26.0, fr.min.y + 90.0),
                 Align2::LEFT_CENTER,
                 "No save selected.",
                 prop(14.0),
@@ -2689,29 +2731,6 @@ impl App {
                     Stroke::new(1.0_f32, CARD_BORDER),
                 );
             }
-        }
-        // Comment utiliser ETS-SE Tools
-        let iy = r.min.y + 204.0;
-        p.text(
-            Pos2::new(r.min.x + 26.0, iy),
-            Align2::LEFT_CENTER,
-            "How to use ETS-SE Tools",
-            bold(14.5),
-            TEXT,
-        );
-        let tips = [
-            "1. Complete your first job in ETS2, then close the game.",
-            "2. Keep the game closed, open ETS-SE Tools and pick your save in the list.",
-            "3. Change your profile, your skills or your garages, then start ETS2 again.",
-        ];
-        for (i, t) in tips.iter().enumerate() {
-            p.text(
-                Pos2::new(r.min.x + 26.0, iy + 24.0 + i as f32 * 22.0),
-                Align2::LEFT_CENTER,
-                *t,
-                prop(12.5),
-                TEXT_DIM,
-            );
         }
         let bw = 212.0;
         let btn = Rect::from_min_size(
