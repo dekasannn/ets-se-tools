@@ -23,6 +23,7 @@ fn push_unique(v: &mut Vec<PathBuf>, p: PathBuf) {
 
 /// Dossiers « Euro Truck Simulator 2 » des documents Windows (« Documents » et
 /// « My Documents ») de chaque utilisateur d'un préfixe Wine/Proton.
+#[cfg(not(windows))]
 fn push_prefix_docs(v: &mut Vec<PathBuf>, prefix: &Path) {
     let users = prefix.join("drive_c/users");
     let Ok(rd) = std::fs::read_dir(&users) else {
@@ -37,6 +38,7 @@ fn push_prefix_docs(v: &mut Vec<PathBuf>, prefix: &Path) {
 
 /// Dossier Steam (racine ou bibliothèque) : préfixe Proton de l'app 227300 et
 /// sauvegardes Steam Cloud (userdata/<id>/227300/remote).
+#[cfg(not(windows))]
 fn push_steam(v: &mut Vec<PathBuf>, steam: &Path) {
     let apps = steam.join("steamapps");
     push_prefix_docs(v, &apps.join("compatdata/227300/pfx"));
@@ -48,6 +50,7 @@ fn push_steam(v: &mut Vec<PathBuf>, steam: &Path) {
 }
 
 /// Chaînes entre guillemets d'une ligne de fichier VDF Steam.
+#[cfg(not(windows))]
 fn vdf_quoted(line: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut cur = String::new();
@@ -76,6 +79,7 @@ fn vdf_quoted(line: &str) -> Vec<String> {
 
 /// Bibliothèques Steam déclarées dans libraryfolders.vdf : lignes `"path" "<chemin>"`
 /// (Steam récent) ou `"<n>" "<chemin>"` (ancien format).
+#[cfg(not(windows))]
 fn steam_libraries(root: &Path) -> Vec<PathBuf> {
     let mut libs: Vec<PathBuf> = Vec::new();
     for rel in ["steamapps/libraryfolders.vdf", "config/libraryfolders.vdf"] {
@@ -106,6 +110,7 @@ fn steam_libraries(root: &Path) -> Vec<PathBuf> {
 
 /// Cherche un dossier `steamapps/compatdata/227300` sous `dir` (profondeur limitée,
 /// sans suivre les liens symboliques ni les dossiers cachés).
+#[cfg(not(windows))]
 fn scan_compatdata(v: &mut Vec<PathBuf>, dir: &Path, depth: u8) {
     if !dir.is_dir() {
         return;
@@ -146,6 +151,10 @@ pub fn game_dirs() -> Vec<PathBuf> {
         }
     }
 
+    // Analyse des dossiers Linux/Proton uniquement hors Windows : sur Windows, seuls
+    // Documents et OneDrive sont vérifiés (pas de parcours du profil au démarrage).
+    #[cfg(not(windows))]
+    {
     // 1) Version Linux native : $XDG_DATA_HOME/Euro Truck Simulator 2
     if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
         push_unique(&mut v, PathBuf::from(x).join(GAME_DIR));
@@ -213,6 +222,7 @@ pub fn game_dirs() -> Vec<PathBuf> {
 
     // 5) Dossier Documents classique
     push_unique(&mut v, h.join("Documents").join(GAME_DIR));
+    }
 
     // Ne garder que les dossiers utiles (profiles/ ou config.cfg présents), sans doublon :
     // plusieurs chemins (liens symboliques) peuvent mener au même dossier physique.

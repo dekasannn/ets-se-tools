@@ -103,6 +103,9 @@ fn setup_fonts(ctx: &egui::Context) {
     fonts
         .families
         .insert(FontFamily::Name("bold".into()), vec!["nsb".to_owned()]);
+    fonts
+        .families
+        .insert(FontFamily::Monospace, vec!["ns".to_owned()]);
     ctx.set_fonts(fonts);
 }
 
@@ -150,7 +153,24 @@ struct Tex {
 
 impl Tex {
     fn new(ctx: &egui::Context) -> Self {
-        let logo = tex_bgra(ctx, "logo", LOGO_RAW, 392, 120);
+        // Logo : seul le personnage (120 x 120) est chargé ; le nom est dessiné par egui.
+        let mut logo_px = Vec::with_capacity(120 * 120 * 4);
+        for y in 0..120usize {
+            for x in 0..120usize {
+                let i = (y * 392 + x) * 4;
+                logo_px.extend_from_slice(&[
+                    LOGO_RAW[i + 2],
+                    LOGO_RAW[i + 1],
+                    LOGO_RAW[i],
+                    LOGO_RAW[i + 3],
+                ]);
+            }
+        }
+        let logo = ctx.load_texture(
+            "logo",
+            egui::ColorImage::from_rgba_premultiplied([120, 120], &logo_px),
+            egui::TextureOptions::LINEAR,
+        );
         let hero = tex_bgra(ctx, "hero", HERO_RAW, 400, 162);
         let floppy = [
             tex_mask(ctx, "fln", FLOPPY_MASK, 16, 16, TEXT_DIM),
@@ -544,9 +564,18 @@ fn find_saves(dirs: &[PathBuf]) -> Vec<Entry> {
                 let Ok(md) = std::fs::metadata(&gs) else {
                     continue;
                 };
-                let encrypted = std::fs::read(&gs)
-                    .map(|b| !b.starts_with(b"SiiNunit"))
-                    .unwrap_or(false);
+                // Ne lit que les 7 premiers octets du fichier (au lieu de toute la sauvegarde).
+                let encrypted = {
+                    use std::io::Read;
+                    let mut head = [0u8; 7];
+                    match std::fs::File::open(&gs) {
+                        Ok(mut f) => {
+                            let n = f.read(&mut head).unwrap_or(0);
+                            !head[..n].starts_with(b"SiiNunit")
+                        }
+                        Err(_) => false,
+                    }
+                };
                 let leaf = sv.file_name().to_string_lossy().to_string();
                 let saved_at = save_timestamp(&sp)
                     .or_else(|| {
@@ -610,6 +639,7 @@ struct App {
     w: f32,
     h: f32,
     tab: usize,
+    boot: u8,
     entries: Vec<Entry>,
     current: Option<usize>,
     state: Option<SaveState>,
@@ -638,11 +668,12 @@ impl App {
     fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_fonts(&cc.egui_ctx);
         let tex = Tex::new(&cc.egui_ctx);
-        let mut app = App {
+        let app = App {
             tex,
             w: 1140.0,
             h: 752.0,
             tab: 0,
+            boot: 0,
             entries: Vec::new(),
             current: None,
             state: None,
@@ -666,7 +697,6 @@ impl App {
             cfg_dir: None,
             dirs: Vec::new(),
         };
-        app.scan();
         app
     }
 
@@ -1384,17 +1414,16 @@ impl App {
                 .send_viewport_cmd(ViewportCommand::Maximized(!max));
         }
         // Logo : personnage + nom de l'application
-        let logo_w = 196.0;
-        let cut = 120.0 / 392.0;
+        let logo_w = 60.0;
         p.image(
             self.tex.logo.id(),
-            Rect::from_min_size(o + Vec2::new(22.0, 5.5), Vec2::new(logo_w * cut, 60.0)),
-            Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(cut, 1.0)),
+            Rect::from_min_size(o + Vec2::new(22.0, 5.5), Vec2::new(logo_w, 60.0)),
+            uv(),
             Color32::WHITE,
         );
-        let name_x = o.x + 22.0 + logo_w * cut + 7.0;
+        let name_x = o.x + 22.0 + logo_w + 7.0;
         let mut name_size = 27.0;
-        let avail = 220.0 - (22.0 + logo_w * cut + 7.0);
+        let avail = 220.0 - (22.0 + logo_w + 7.0);
         let nw = Self::text_w(p, "ets-sii edit", name_size, true);
         if nw > avail {
             name_size *= avail / nw;
@@ -2867,6 +2896,16 @@ impl eframe::App for App {
             .show(ctx, |ui| {
                 self.draw(ui);
             });
+        if self.boot == 0 {
+            // Premier rendu : la fenêtre s'affiche tout de suite, les sauvegardes sont
+            // cherchées au rendu suivant.
+            self.boot = 1;
+            ctx.request_repaint();
+        } else if self.boot == 1 {
+            self.boot = 2;
+            self.scan();
+            ctx.request_repaint();
+        }
     }
 }
 
