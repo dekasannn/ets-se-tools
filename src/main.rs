@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 // ---------------------------------------------------------------------------
-// Thème (identique à l'application TS-SII Edit)
+// Thème (identique à l'application ETS-SII Edit)
 // ---------------------------------------------------------------------------
 const BG: Color32 = Color32::from_rgb(11, 12, 22); // #0B0C16
 const CHROME: Color32 = Color32::from_rgb(16, 17, 29); // #10111D
@@ -1314,7 +1314,7 @@ impl App {
         ui.interact(
             r,
             egui::Id::new((
-                "tssiiedit-hit",
+                "etssiiedit-hit",
                 r.min.x.to_bits(),
                 r.min.y.to_bits(),
                 r.width().to_bits(),
@@ -1372,7 +1372,7 @@ impl App {
         let drag = Rect::from_min_max(o, o + Vec2::new(w - 150.0, TITLE_H));
         let resp = ui.interact(
             drag,
-            egui::Id::new("tssiiedit-titlebar"),
+            egui::Id::new("etssiiedit-titlebar"),
             egui::Sense::click_and_drag(),
         );
         if resp.drag_started() {
@@ -1392,11 +1392,18 @@ impl App {
             Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(cut, 1.0)),
             Color32::WHITE,
         );
+        let name_x = o.x + 22.0 + logo_w * cut + 7.0;
+        let mut name_size = 27.0;
+        let avail = 220.0 - (22.0 + logo_w * cut + 7.0);
+        let nw = Self::text_w(p, "ets-sii edit", name_size, true);
+        if nw > avail {
+            name_size *= avail / nw;
+        }
         p.text(
-            Pos2::new(o.x + 22.0 + logo_w * cut + 7.0, 5.5 + 30.0),
+            Pos2::new(name_x, 5.5 + 30.0),
             Align2::LEFT_CENTER,
-            "ts-sii edit",
-            bold(27.0),
+            "ets-sii edit",
+            bold(name_size),
             TEXT,
         );
         // Version de l'application
@@ -1544,11 +1551,11 @@ impl App {
         if !Self::hov(ui, Self::info_zone(ich)) {
             return;
         }
-        let title = "How to use TS-SII Edit";
+        let title = "How to use ETS-SII Edit";
         let lines = [
             "1. Start ETS2, complete your first job, then close the game.",
-            "2. Keep the game closed while you use TS-SII Edit.",
-            "3. Open TS-SII Edit and pick your save in the list on the left.",
+            "2. Keep the game closed while you use ETS-SII Edit.",
+            "3. Open ETS-SII Edit and pick your save in the list on the left.",
             "4. Change your profile (money, level, skills), your garages or the map.",
             "5. Click the save button, then start ETS2 again: the changed save loads as a normal save.",
             "A backup copy is created automatically before each change.",
@@ -2602,7 +2609,7 @@ impl App {
         p.text(
             Pos2::new(x1 - 22.0, r.min.y + 33.0),
             Align2::RIGHT_CENTER,
-            format!("TS-SII Edit v{}", APP_VERSION),
+            format!("ETS-SII Edit v{}", APP_VERSION),
             prop(12.5),
             TEXT_MUTED,
         );
@@ -2698,7 +2705,7 @@ impl App {
 
 
 // ---------------------------------------------------------------------------
-// Icônes vectorielles (tracées au pinceau, 1:1 avec la maquette TS-SII Edit)
+// Icônes vectorielles (tracées au pinceau, 1:1 avec la maquette ETS-SII Edit)
 // ---------------------------------------------------------------------------
 fn icon_card(p: &Painter, c: Pos2, s: f32, col: Color32) {
     let r = Rect::from_center_size(c, Vec2::new(s * 0.94, s * 0.74));
@@ -2870,12 +2877,12 @@ fn main() -> eframe::Result<()> {
             .with_min_inner_size([1000.0, 720.0])
             .with_decorations(false)
             .with_icon(app_icon())
-            .with_title(format!("TS-SII Edit {}", APP_VERSION))
-            .with_app_id("tssiiedit"),
+            .with_title(format!("ETS-SII Edit {}", APP_VERSION))
+            .with_app_id("etssiiedit"),
         ..Default::default()
     };
     eframe::run_native(
-        "TS-SII Edit",
+        "ETS-SII Edit",
         options,
         Box::new(|cc| Ok(Box::new(App::new(cc)))),
     )

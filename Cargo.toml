@@ -1,6 +1,6 @@
 [package]
-name = "tssiiedit"
-version = "1.0.54"
+name = "etssiiedit"
+version = "1.0.55"
 edition = "2021"
 
 [dependencies]
