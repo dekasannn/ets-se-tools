@@ -1437,7 +1437,7 @@ impl App {
         let mut widths = [0.0f32; 5];
         let mut total = 0.0f32;
         for i in 0..5 {
-            widths[i] = 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, true) + 15.0;
+            widths[i] = 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, false) + 15.0;
             total += widths[i] + if i < 4 { 4.0 } else { 0.0 };
         }
         let mut tx = ((w - total) / 2.0 + 65.0).max(160.0);
@@ -1466,7 +1466,7 @@ impl App {
                 uv(),
                 Color32::WHITE,
             );
-            let font = if active { bold(14.0) } else { prop(14.0) };
+            let font = prop(14.0);
             p.text(
                 tr.min + Vec2::new(41.0, 23.0),
                 Align2::LEFT_CENTER,
@@ -1554,7 +1554,7 @@ impl App {
         let labels = ["Profile", "Skills", "Garages", "Settings", "Unlock map"];
         let mut total = 0.0f32;
         for i in 0..5 {
-            total += 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, true) + 15.0;
+            total += 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, false) + 15.0;
             if i < 4 {
                 total += 4.0;
             }
