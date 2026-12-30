@@ -7,7 +7,7 @@
 //!   52..56 taille décompressée (u32 LE)
 //!   56..   données AES-256-CBC (padding PKCS7) -> flux zlib -> texte SiiNunit (ou BSII)
 //!
-//! ETS-SE Tools ne chiffre pas : il écrit game.sii en texte SiiNunit, que le jeu relit
+//! TS-SII Edit ne chiffre pas : il écrit game.sii en texte SiiNunit, que le jeu relit
 //! directement (vérifié en jeu par d'autres éditeurs de sauvegarde ETS2 1.62).
 
 use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};

@@ -689,18 +689,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b5343afd4a8365a643ac588dab4cf234a190c7f6c88c9f6dd6ffe00837661b7"
 
 [[package]]
-name = "etssetools"
-version = "1.0.53"
-dependencies = [
- "aes",
- "cbc",
- "eframe",
- "flate2",
- "libc",
- "regex",
-]
-
-[[package]]
 name = "fdeflate"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2436,6 +2424,18 @@ name = "tracing-core"
 version = "0.1.37"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
+
+[[package]]
+name = "tssiiedit"
+version = "1.0.54"
+dependencies = [
+ "aes",
+ "cbc",
+ "eframe",
+ "flate2",
+ "libc",
+ "regex",
+]
 
 [[package]]
 name = "ttf-parser"
