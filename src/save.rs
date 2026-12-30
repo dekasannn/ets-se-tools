@@ -106,6 +106,7 @@ pub struct GarageInfo {
     pub status: u32,
     pub owned: bool,
     pub large: bool,
+    pub slots: usize,
 }
 
 static MONEY_RE: LazyLock<Regex> =
@@ -118,6 +119,8 @@ static ECO_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^economy : [^{}]*\{[^}]*\}").unwrap());
 static GARAGE_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?ms)^garage : garage\.(\S+) \{.*?^\}").unwrap());
+static GARAGE_VEH_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?m)^ vehicles: (\d+)").unwrap());
 static STATUS_ANY_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^ status: \d+").unwrap());
 static STATUS_CAP_RE: LazyLock<Regex> =
@@ -210,11 +213,38 @@ fn merge_unlocked(
     Ok((out, added))
 }
 
+/// Statut du garage écrit dans la sauvegarde pour un nombre de places donné.
+fn garage_status_for(slots: usize) -> u32 {
+    if slots >= 4 {
+        3
+    } else {
+        2
+    }
+}
+
 fn garage_status(block: &str) -> u32 {
     STATUS_CAP_RE
         .captures(block)
         .and_then(|c| c[1].parse().ok())
         .unwrap_or(0)
+}
+
+/// Nombre de places d'un garage : liste écrite dans la sauvegarde, sinon taille du type.
+fn garage_slots(block: &str) -> usize {
+    if let Some(c) = GARAGE_VEH_RE.captures(block) {
+        if let Ok(n) = c[1].parse::<usize>() {
+            if n > 0 {
+                return n;
+            }
+        }
+    }
+    match garage_status(block) {
+        3 => 5,
+        2 => 3,
+        6 | 1 => 1,
+        st if st != 0 => 3,
+        _ => 0,
+    }
 }
 
 fn skill_missing(key: &str) -> String {
@@ -308,6 +338,7 @@ impl SaveState {
                 status,
                 owned: status != 0,
                 large: status == 3,
+                slots: garage_slots(full),
             });
         }
     }
@@ -537,16 +568,24 @@ impl SaveState {
         Ok(res)
     }
 
-    pub fn enlarge_garages(&mut self, ids: &[String], all: bool) -> Result<usize, String> {
-        self.resize_garages(3, 5, |id, st| {
-            st != 0 && st != 3 && (all || ids.iter().any(|x| *x == id))
+    pub fn enlarge_garages(
+        &mut self,
+        ids: &[String],
+        all: bool,
+        slots: usize,
+    ) -> Result<usize, String> {
+        let slots = slots.clamp(1, 5);
+        let status = garage_status_for(slots);
+        self.resize_garages(status, slots, |id, st, cur| {
+            st != 0 && cur < slots && (all || ids.iter().any(|x| *x == id))
         })
     }
 
-    /// Achète des garages non possédés : petit (statut 2, 3 places) ou grand (statut 3, 5 places).
-    pub fn buy_garages(&mut self, ids: &[String], large: bool) -> Result<usize, String> {
-        let (status, slots) = if large { (3, 5) } else { (2, 3) };
-        self.resize_garages(status, slots, |id, st| {
+    /// Achète des garages non possédés avec le nombre de places choisi (1 à 5).
+    pub fn buy_garages(&mut self, ids: &[String], slots: usize) -> Result<usize, String> {
+        let slots = slots.clamp(1, 5);
+        let status = garage_status_for(slots);
+        self.resize_garages(status, slots, |id, st, _| {
             st == 0 && ids.iter().any(|x| *x == id)
         })
     }
@@ -555,7 +594,7 @@ impl SaveState {
         &mut self,
         status: u32,
         slots: usize,
-        pick: impl Fn(&str, u32) -> bool,
+        pick: impl Fn(&str, u32, usize) -> bool,
     ) -> Result<usize, String> {
         if !GARAGE_RE.is_match(&self.text) {
             return Err("No garage found. Nothing was changed.".into());
@@ -565,7 +604,7 @@ impl SaveState {
             .replace_all(&self.text, |c: &regex::Captures| -> String {
                 let id = c[1].to_string();
                 let mut block = c[0].to_string();
-                if !pick(&id, garage_status(&block)) {
+                if !pick(&id, garage_status(&block), garage_slots(&block)) {
                     return block;
                 }
                 let nl = if block.contains("\r\n") { "\r\n" } else { "\n" };

@@ -66,13 +66,6 @@ const HERO_RAW: &[u8] = include_bytes!("../assets/icons/hero.raw");
 const FLOPPY_MASK: &[u8] = include_bytes!("../assets/icons/floppy.raw");
 const LOCK_MASK: &[u8] = include_bytes!("../assets/icons/lock.raw");
 const REFRESH_MASK: &[u8] = include_bytes!("../assets/icons/refresh.raw");
-const TAB_MASK: [&[u8]; 5] = [
-    include_bytes!("../assets/icons/tab0.raw"),
-    include_bytes!("../assets/icons/tab1.raw"),
-    include_bytes!("../assets/icons/tab2.raw"),
-    include_bytes!("../assets/icons/tab3.raw"),
-    include_bytes!("../assets/icons/tab4.raw"),
-];
 const ICON_RGBA: &[u8] = include_bytes!("../assets/icon.rgba");
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -153,7 +146,6 @@ struct Tex {
     floppy: [TextureHandle; 2],
     lock: [TextureHandle; 2],
     refresh: [TextureHandle; 2],
-    tabs: [[TextureHandle; 3]; 5],
 }
 
 impl Tex {
@@ -172,40 +164,12 @@ impl Tex {
             tex_mask(ctx, "rfn", REFRESH_MASK, 20, 20, TEXT_DIM),
             tex_mask(ctx, "rfa", REFRESH_MASK, 20, 20, ACCENT_HOVER),
         ];
-        let tabs = [
-            [
-                tex_mask(ctx, "tb0n", TAB_MASK[0], 20, 20, TEXT_DIM),
-                tex_mask(ctx, "tb0h", TAB_MASK[0], 20, 20, TEXT),
-                tex_mask(ctx, "tb0a", TAB_MASK[0], 20, 20, ACCENT),
-            ],
-            [
-                tex_mask(ctx, "tb1n", TAB_MASK[1], 20, 20, TEXT_DIM),
-                tex_mask(ctx, "tb1h", TAB_MASK[1], 20, 20, TEXT),
-                tex_mask(ctx, "tb1a", TAB_MASK[1], 20, 20, ACCENT),
-            ],
-            [
-                tex_mask(ctx, "tb2n", TAB_MASK[2], 20, 20, TEXT_DIM),
-                tex_mask(ctx, "tb2h", TAB_MASK[2], 20, 20, TEXT),
-                tex_mask(ctx, "tb2a", TAB_MASK[2], 20, 20, ACCENT),
-            ],
-            [
-                tex_mask(ctx, "tb3n", TAB_MASK[3], 20, 20, TEXT_DIM),
-                tex_mask(ctx, "tb3h", TAB_MASK[3], 20, 20, TEXT),
-                tex_mask(ctx, "tb3a", TAB_MASK[3], 20, 20, ACCENT),
-            ],
-            [
-                tex_mask(ctx, "tb4n", TAB_MASK[4], 20, 20, TEXT_DIM),
-                tex_mask(ctx, "tb4h", TAB_MASK[4], 20, 20, TEXT),
-                tex_mask(ctx, "tb4a", TAB_MASK[4], 20, 20, ACCENT),
-            ],
-        ];
         Tex {
             logo,
             hero,
             floppy,
             lock,
             refresh,
-            tabs,
         }
     }
 }
@@ -633,7 +597,7 @@ enum Act {
     GarageAll,
     BuyGarages,
     BuyAllGarages,
-    GarageSize(bool),
+    GarageSlots(usize),
     Enlarge,
     ToggleDev,
     ToggleConsole,
@@ -663,7 +627,7 @@ struct App {
     level_prev: String,
     bars: [i32; 6],
     gar_checks: Vec<bool>,
-    gar_buy_large: bool,
+    gar_buy_slots: usize,
     tg_dev: bool,
     tg_console: bool,
     cfg_dir: Option<PathBuf>,
@@ -696,7 +660,7 @@ impl App {
             level_prev: String::new(),
             bars: [0; 6],
             gar_checks: Vec::new(),
-            gar_buy_large: false,
+            gar_buy_slots: 5,
             tg_dev: false,
             tg_console: false,
             cfg_dir: None,
@@ -1066,18 +1030,19 @@ impl App {
     }
 
     fn buy_ids(&mut self, ids: Vec<String>) {
-        let large = self.gar_buy_large;
+        let slots = self.gar_buy_slots.clamp(1, 5);
         let res = match self.state.as_mut() {
-            Some(st) => st.buy_garages(&ids, large),
+            Some(st) => st.buy_garages(&ids, slots),
             None => return,
         };
         match res {
             Ok(n) if n > 0 => {
                 let msg = format!(
-                    "{} garage{} bought ({})",
+                    "{} garage{} bought ({} slot{})",
                     n,
                     if n > 1 { "s" } else { "" },
-                    if large { "large · 5 slots" } else { "small · 3 slots" }
+                    slots,
+                    if slots > 1 { "s" } else { "" }
                 );
                 self.gar_checks.iter_mut().for_each(|c| *c = false);
                 self.commit(&msg);
@@ -1094,27 +1059,33 @@ impl App {
         if !self.guard_running() {
             return;
         }
+        let slots = self.gar_buy_slots.clamp(1, 5);
         let mut ids: Vec<String> = Vec::new();
         if let Some(st) = self.state.as_ref() {
             for (i, g) in st.garages.iter().enumerate() {
-                if g.owned && !g.large && self.gar_checks.get(i).copied().unwrap_or(false) {
+                if g.owned && g.slots < slots && self.gar_checks.get(i).copied().unwrap_or(false) {
                     ids.push(g.id.clone());
                 }
             }
         }
         if ids.is_empty() {
-            self.fail("Select at least one garage to enlarge.".to_string());
+            self.fail(
+                "Select at least one owned garage with fewer slots than the chosen size."
+                    .to_string(),
+            );
             return;
         }
         let res = match self.state.as_mut() {
-            Some(st) => st.enlarge_garages(&ids, false),
+            Some(st) => st.enlarge_garages(&ids, false, slots),
             None => return,
         };
         match res {
             Ok(n) if n > 0 => self.commit(&format!(
-                "{} garage{} enlarged",
+                "{} garage{} set to {} slot{}",
                 n,
-                if n > 1 { "s" } else { "" }
+                if n > 1 { "s" } else { "" },
+                slots,
+                if slots > 1 { "s" } else { "" }
             )),
             Ok(_) => {
                 self.status = "No garage to enlarge.".to_string();
@@ -1244,7 +1215,7 @@ impl App {
                     .state
                     .as_ref()
                     .and_then(|s| s.garages.get(i))
-                    .map_or(false, |g| !g.large);
+                    .map_or(false, |g| !(g.owned && g.slots >= 5));
                 if ok {
                     if let Some(c) = self.gar_checks.get_mut(i) {
                         *c = !*c;
@@ -1259,7 +1230,7 @@ impl App {
                         s.garages
                             .iter()
                             .enumerate()
-                            .filter(|(_, g)| !g.large)
+                            .filter(|(_, g)| !(g.owned && g.slots >= 5))
                             .map(|(i, _)| i)
                             .collect()
                     })
@@ -1276,7 +1247,7 @@ impl App {
             }
             Act::BuyGarages => self.apply_buy(),
             Act::BuyAllGarages => self.apply_buy_all(),
-            Act::GarageSize(large) => self.gar_buy_large = large,
+            Act::GarageSlots(n) => self.gar_buy_slots = n.clamp(1, 5),
             Act::Enlarge => self.apply_garages(),
             Act::ToggleDev => self.tg_dev = !self.tg_dev,
             Act::ToggleConsole => self.tg_console = !self.tg_console,
@@ -1379,10 +1350,8 @@ impl App {
         self.draw_banner(&cp, o, CONTENT_X, self.w - CONTENT_R - CONTENT_X);
         match self.tab {
             0 => self.draw_profil(ui, &cp, o, &mut act),
-            1 => self.draw_skills(ui, &cp, o, &mut act),
-            2 => self.draw_garages(ui, &cp, o, &mut act),
-            3 => self.draw_settings(ui, &cp, o, &mut act),
-            4 => self.draw_unlock_map(ui, &cp, o, &mut act),
+            1 => self.draw_garages(ui, &cp, o, &mut act),
+            2 => self.draw_unlock_map(ui, &cp, o, &mut act),
             _ => self.draw_settings(ui, &cp, o, &mut act),
         }
         self.draw_status(&p, o);
@@ -1432,17 +1401,17 @@ impl App {
             bold(11.5),
             TEXT_DIM,
         );
-        // Onglets
-        let labels = ["Profile", "Skills", "Garages", "Settings", "Unlock map"];
-        let mut widths = [0.0f32; 5];
+        // Onglets (sans icônes)
+        let labels = ["Profiles", "Garages", "Map", "Settings"];
+        let mut widths = [0.0f32; 4];
         let mut total = 0.0f32;
-        for i in 0..5 {
-            widths[i] = 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, false) + 15.0;
-            total += widths[i] + if i < 4 { 4.0 } else { 0.0 };
+        for i in 0..4 {
+            widths[i] = Self::text_w(p, labels[i], 14.0, false) + 44.0;
+            total += widths[i] + if i < 3 { 4.0 } else { 0.0 };
         }
         let mut tx = ((w - total) / 2.0 + 65.0).max(160.0);
         let ty = 14.0;
-        for i in 0..5 {
+        for i in 0..4 {
             let tr = Rect::from_min_size(o + Vec2::new(tx, ty), Vec2::new(widths[i], 46.0));
             let active = self.tab == i;
             let hover = !active && Self::hov(ui, tr);
@@ -1459,19 +1428,11 @@ impl App {
             } else {
                 TEXT_DIM
             };
-            let ti = if active { 2 } else if hover { 1 } else { 0 };
-            p.image(
-                self.tex.tabs[i][ti].id(),
-                Rect::from_min_size(tr.min + Vec2::new(12.0, 12.5), Vec2::new(21.0, 21.0)),
-                uv(),
-                Color32::WHITE,
-            );
-            let font = prop(14.0);
             p.text(
-                tr.min + Vec2::new(41.0, 23.0),
-                Align2::LEFT_CENTER,
+                tr.center(),
+                Align2::CENTER_CENTER,
                 labels[i],
-                font,
+                prop(14.0),
                 tint,
             );
             if !active && Self::hit(ui, tr) {
@@ -1551,11 +1512,11 @@ impl App {
 
     /// Centre du bouton d'aide « i », juste à droite de l'onglet Paramètres.
     fn info_center(&self, p: &Painter, o: Pos2) -> Pos2 {
-        let labels = ["Profile", "Skills", "Garages", "Settings", "Unlock map"];
+        let labels = ["Profiles", "Garages", "Map", "Settings"];
         let mut total = 0.0f32;
-        for i in 0..5 {
-            total += 12.0 + 21.0 + 8.0 + Self::text_w(p, labels[i], 14.0, false) + 15.0;
-            if i < 4 {
+        for i in 0..4 {
+            total += Self::text_w(p, labels[i], 14.0, false) + 44.0;
+            if i < 3 {
                 total += 4.0;
             }
         }
@@ -1578,7 +1539,7 @@ impl App {
             "1. Start ETS2, complete your first job, then close the game.",
             "2. Keep the game closed while you use ETS-SE Tools.",
             "3. Open ETS-SE Tools and pick your save in the list on the left.",
-            "4. Change your profile, your skills or your garages.",
+            "4. Change your profile (money, level, skills), your garages or the map.",
             "5. Click the save button, then start ETS2 again: the changed save loads as a normal save.",
             "A backup copy is created automatically before each change.",
         ];
@@ -1800,86 +1761,35 @@ impl App {
         let x0 = CONTENT_X;
         let x1 = self.w - CONTENT_R;
         let cw = x1 - x0;
-        // Cartes Solde / Niveau
-        let gap = 15.0;
-        let cardw = (cw - gap) / 2.0;
+        let top = CARD_TOP;
+        let avail = (self.h - STATUS_H - 22.0 - top).max(280.0);
+        let gap = 14.0;
+        let lw = (cw * 0.40).clamp(270.0, 330.0);
+        // Cartes Solde / Niveau à gauche
+        let card_h = ((avail - gap) / 2.0).floor();
         self.draw_amount_card(
             ui,
             p,
-            Rect::from_min_size(o + Vec2::new(x0, CARD_TOP), Vec2::new(cardw, CARD_H)),
+            Rect::from_min_size(o + Vec2::new(x0, top), Vec2::new(lw, card_h)),
             0,
             act,
         );
         self.draw_amount_card(
             ui,
             p,
-            Rect::from_min_size(o + Vec2::new(x0 + cardw + gap, CARD_TOP), Vec2::new(cardw, CARD_H)),
+            Rect::from_min_size(
+                o + Vec2::new(x0, top + card_h + gap),
+                Vec2::new(lw, card_h),
+            ),
             1,
             act,
         );
-        // Carte Fichier de sauvegarde
-        let fy = FILE_TOP;
-        let fh = (self.h - STATUS_H - 22.0 - fy).max(120.0);
-        let fr = Rect::from_min_size(o + Vec2::new(x0, fy), Vec2::new(cw, fh));
-        p.rect_filled(fr, 16.0, CARD);
-        p.rect_stroke(fr, 16.0, Stroke::new(1.0_f32, CARD_BORDER));
-        icon_file(p, Pos2::new(fr.min.x + 36.0, fr.min.y + 44.0), 18.0, ACCENT);
-        p.text(
-            Pos2::new(fr.min.x + 54.0, fr.min.y + 44.0),
-            Align2::LEFT_CENTER,
-            "Save file",
-            bold(17.0),
-            TEXT,
+        // Carte Compétences à droite
+        let sr = Rect::from_min_size(
+            o + Vec2::new(x0 + lw + gap, top),
+            Vec2::new(cw - lw - gap, avail),
         );
-        if let Some(st) = &self.state {
-            let rel = {
-                let comps: Vec<String> = st
-                    .path
-                    .components()
-                    .rev()
-                    .take(2)
-                    .map(|c| c.as_os_str().to_string_lossy().to_string())
-                    .collect();
-                spaced_underscore(&comps.into_iter().rev().collect::<Vec<_>>().join("\\"))
-            };
-            let md = std::fs::metadata(&st.path).ok();
-            let size = md.as_ref().map(|m| m.len()).unwrap_or(0);
-            let mtime = md.and_then(|m| m.modified().ok()).unwrap_or(SystemTime::UNIX_EPOCH);
-            let col2 = x0 + cw * 0.50;
-            let col3 = x0 + cw * 0.80;
-            let row1 = fr.min.y + 88.0;
-            let row2 = fr.min.y + 111.0;
-            let cols: [(&str, String, f32, f32); 3] = [
-                ("Location", rel, x0 + 26.0, col2 - 24.0),
-                ("Last modified", fmt_dt(mtime), col2, col3 - 24.0),
-                ("Size", fmt_size_kb(size), col3, x1 - 22.0 - col3),
-            ];
-            for (label, val, lx, maxw) in cols.iter() {
-                p.text(
-                    Pos2::new(*lx, row1),
-                    Align2::LEFT_CENTER,
-                    *label,
-                    prop(12.5),
-                    TEXT_MUTED,
-                );
-                let txt = Self::fit(p, val, 14.0, false, maxw.max(60.0));
-                p.text(
-                    Pos2::new(*lx, row2),
-                    Align2::LEFT_CENTER,
-                    txt,
-                    prop(14.0),
-                    TEXT,
-                );
-            }
-        } else {
-            p.text(
-                Pos2::new(fr.min.x + 26.0, fr.min.y + 88.0),
-                Align2::LEFT_CENTER,
-                "No save selected.",
-                prop(14.0),
-                TEXT_MUTED,
-            );
-        }
+        self.draw_skills_card(ui, p, sr, act);
     }
 
     fn draw_unlock_map(&mut self, ui: &mut egui::Ui, p: &Painter, o: Pos2, act: &mut Option<Act>) {
@@ -2060,39 +1970,40 @@ impl App {
             )
         };
         // Pastille + icône
-        let badge = Rect::from_min_size(r.min + Vec2::new(23.0, 19.0), Vec2::new(32.0, 32.0));
+        let badge = Rect::from_min_size(r.min + Vec2::new(20.0, 14.0), Vec2::new(30.0, 30.0));
         p.rect_filled(badge, 9.0, ACCENT_SOFT);
         if kind == 0 {
-            icon_card(p, badge.center(), 18.0, ACCENT);
+            icon_card(p, badge.center(), 17.0, ACCENT);
         } else {
-            icon_star(p, badge.center(), 18.0, ACCENT);
+            icon_star(p, badge.center(), 17.0, ACCENT);
         }
         p.text(
-            Pos2::new(r.min.x + 65.0, r.min.y + 35.0),
+            Pos2::new(r.min.x + 60.0, r.min.y + 29.0),
             Align2::LEFT_CENTER,
             label,
-            bold(17.0),
+            bold(16.5),
             TEXT,
         );
+        let iy = r.max.y - 14.0 - 38.0;
+        let big = Self::fit(p, &big, 27.0, true, r.width() - 44.0);
         p.text(
-            Pos2::new(r.min.x + 26.0, r.min.y + 95.0),
+            Pos2::new(r.min.x + 22.0, iy - 48.0),
             Align2::LEFT_CENTER,
             &big,
-            bold(30.0),
+            bold(27.0),
             TEXT,
         );
         p.text(
-            Pos2::new(r.min.x + 26.0, r.min.y + 125.0),
+            Pos2::new(r.min.x + 22.0, iy - 24.0),
             Align2::LEFT_CENTER,
             &note,
-            prop(12.5),
+            prop(12.0),
             Color32::from_rgb(138, 141, 166),
         );
-        let iy = r.min.y + 159.0;
         if !ok {
             let ir = Rect::from_min_size(
-                Pos2::new(r.min.x + 23.0, iy),
-                Vec2::new(r.width() - 46.0, 40.0),
+                Pos2::new(r.min.x + 20.0, iy),
+                Vec2::new(r.width() - 40.0, 38.0),
             );
             p.rect_filled(ir, 10.0, INPUT_BG);
             p.rect_stroke(ir, 10.0, Stroke::new(1.0_f32, INPUT_BORDER));
@@ -2100,23 +2011,26 @@ impl App {
                 ir.center(),
                 Align2::CENTER_CENTER,
                 "Value not found in this save.",
-                prop(12.5),
+                prop(12.0),
                 TEXT_MUTED,
             );
             return;
         }
-        let btn_w = 98.0;
-        let input_w = (r.width() - 46.0 - 11.0 - btn_w).max(60.0);
-        let ir = Rect::from_min_size(Pos2::new(r.min.x + 23.0, iy), Vec2::new(input_w, 40.0));
+        let btn_w = 86.0;
+        let input_w = (r.width() - 40.0 - 10.0 - btn_w).max(60.0);
+        let ir = Rect::from_min_size(Pos2::new(r.min.x + 20.0, iy), Vec2::new(input_w, 38.0));
         p.rect_filled(ir, 10.0, INPUT_BG);
         p.rect_stroke(ir, 10.0, Stroke::new(1.0_f32, INPUT_BORDER));
-        let inner = Rect::from_min_size(ir.min + Vec2::new(15.0, 8.0), Vec2::new(input_w - 58.0, 24.0));
+        let inner = Rect::from_min_size(
+            ir.min + Vec2::new(13.0, 7.0),
+            Vec2::new(input_w - 48.0, 24.0),
+        );
         let changed = if kind == 0 {
             ui.put(
                 inner,
                 egui::TextEdit::singleline(&mut self.money_input)
                     .frame(false)
-                    .font(prop(14.5))
+                    .font(prop(14.0))
                     .text_color(TEXT),
             )
             .changed()
@@ -2125,7 +2039,7 @@ impl App {
                 inner,
                 egui::TextEdit::singleline(&mut self.level_input)
                     .frame(false)
-                    .font(prop(14.5))
+                    .font(prop(14.0))
                     .text_color(TEXT),
             )
             .changed()
@@ -2138,23 +2052,23 @@ impl App {
             }
         }
         p.text(
-            Pos2::new(ir.max.x - 16.0, ir.center().y),
+            Pos2::new(ir.max.x - 13.0, ir.center().y),
             Align2::RIGHT_CENTER,
             suffix,
-            prop(13.5),
+            prop(13.0),
             Color32::from_rgb(156, 159, 180),
         );
         let btn = Rect::from_min_size(
-            Pos2::new(r.max.x - 23.0 - btn_w, iy),
-            Vec2::new(btn_w, 40.0),
+            Pos2::new(r.max.x - 20.0 - btn_w, iy),
+            Vec2::new(btn_w, 38.0),
         );
         let bh = Self::hov(ui, btn);
         p.rect_filled(btn, 10.0, if bh { ACCENT_HOVER } else { ACCENT });
         p.text(
             btn.center(),
             Align2::CENTER_CENTER,
-                            "Apply",
-            bold(13.5),
+            "Apply",
+            bold(13.0),
             DARK_ON_ACCENT,
         );
         if Self::hit(ui, btn) {
@@ -2166,23 +2080,22 @@ impl App {
         }
     }
 
-    // --- Onglet Compétences -------------------------------------------------
+    // --- Carte Compétences (onglet Profiles) --------------------------------
 
-    fn draw_skills(&mut self, ui: &mut egui::Ui, p: &Painter, o: Pos2, act: &mut Option<Act>) {
-        let x0 = CONTENT_X;
-        let x1 = self.w - CONTENT_R;
-        let cw = x1 - x0;
-        let r = Rect::from_min_size(
-            o + Vec2::new(x0, CARD_TOP),
-            Vec2::new(cw, (self.h - STATUS_H - 22.0 - CARD_TOP).max(240.0)),
-        );
+    fn draw_skills_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: &Painter,
+        r: Rect,
+        act: &mut Option<Act>,
+    ) {
         p.rect_filled(r, 16.0, CARD);
         p.rect_stroke(r, 16.0, Stroke::new(1.0_f32, CARD_BORDER));
         p.text(
-            Pos2::new(r.min.x + 22.0, r.min.y + 33.0),
+            Pos2::new(r.min.x + 20.0, r.min.y + 28.0),
             Align2::LEFT_CENTER,
             "Driver skills",
-            bold(17.5),
+            bold(17.0),
             TEXT,
         );
         let has_state = self.state.is_some();
@@ -2192,56 +2105,71 @@ impl App {
         } else if !skills_ok {
             "Skills unreadable in this save."
         } else {
-            "Click a segment to set the level. Click it again to lower it. Each click saves the save and opens the in-game Skills menu."
+            "Click a segment to set the level. Each click saves."
         };
+        let sub = Self::fit(p, sub, 11.5, false, r.width() - 40.0);
         p.text(
-            Pos2::new(r.min.x + 22.0, r.min.y + 57.0),
+            Pos2::new(r.min.x + 20.0, r.min.y + 50.0),
             Align2::LEFT_CENTER,
             sub,
-            prop(12.5),
+            prop(11.5),
             if has_state && !skills_ok {
                 ERR_RED
             } else {
                 TEXT_MUTED
             },
         );
-        let seg_w = 70.0;
-        let seg_gap = 6.0;
-        let seg_x0 = x0 + 276.0;
-        let count_x = x1 - 22.0;
+        // Bouton enregistrer (bas droite)
+        let bw = 146.0;
+        let btn = Rect::from_min_size(
+            Pos2::new(r.max.x - 20.0 - bw, r.max.y - 16.0 - 36.0),
+            Vec2::new(bw, 36.0),
+        );
+        let rows_top = r.min.y + 82.0;
+        let rows_bottom = btn.min.y - 12.0;
+        let pitch = ((rows_bottom - rows_top) / 6.0).clamp(22.0, ROW_PITCH);
+        let seg_x0 = r.min.x + 148.0;
+        let count_x = r.max.x - 18.0;
+        let seg_gap = 4.0;
+        let seg_w = ((count_x - 38.0 - seg_x0 - 5.0 * seg_gap) / 6.0).clamp(14.0, 70.0);
+        let bar_h = (pitch * 0.52).clamp(12.0, 20.0);
         for i in 0..6 {
-            let cy = r.min.y + 95.0 + i as f32 * ROW_PITCH;
-            if cy + 16.0 > r.max.y - 52.0 {
-                break;
-            }
+            let cy = rows_top + (i as f32 + 0.5) * pitch;
             skill_icon(
                 p,
                 i,
-                Pos2::new(r.min.x + 38.0, cy),
-                16.0,
+                Pos2::new(r.min.x + 28.0, cy),
+                14.0,
                 if skills_ok || !has_state { ACCENT } else { TEXT_MUTED },
             );
-            p.text(
-                Pos2::new(r.min.x + 56.0, cy),
-                Align2::LEFT_CENTER,
+            let name = Self::fit(
+                p,
                 save::SKILL_NAMES[i],
-                prop(14.5),
+                13.5,
+                false,
+                seg_x0 - (r.min.x + 44.0) - 8.0,
+            );
+            p.text(
+                Pos2::new(r.min.x + 44.0, cy),
+                Align2::LEFT_CENTER,
+                name,
+                prop(13.5),
                 if skills_ok { TEXT } else { TEXT_MUTED },
             );
             for j in 0..6 {
                 let cr = Rect::from_min_size(
-                    Pos2::new(seg_x0 + j as f32 * (seg_w + seg_gap), cy - 10.0),
-                    Vec2::new(seg_w, 20.0),
+                    Pos2::new(seg_x0 + j as f32 * (seg_w + seg_gap), cy - bar_h / 2.0),
+                    Vec2::new(seg_w, bar_h),
                 );
                 let on = j < self.bars[i] as usize;
                 if on {
-                    p.rect_filled(cr, 10.0, if skills_ok { ACCENT } else { ACCENT_SOFT });
+                    p.rect_filled(cr, bar_h / 2.0, if skills_ok { ACCENT } else { ACCENT_SOFT });
                 } else {
-                    p.rect_filled(cr, 10.0, LINE);
+                    p.rect_filled(cr, bar_h / 2.0, LINE);
                 }
                 if skills_ok {
                     if !on && Self::hov(ui, cr) {
-                        p.rect_stroke(cr, 10.0, Stroke::new(1.0_f32, ACCENT_BORDER));
+                        p.rect_stroke(cr, bar_h / 2.0, Stroke::new(1.0_f32, ACCENT_BORDER));
                     }
                     if Self::hit(ui, cr) {
                         *act = Some(Act::SkillBar(i, j));
@@ -2252,16 +2180,10 @@ impl App {
                 Pos2::new(count_x, cy),
                 Align2::RIGHT_CENTER,
                 &format!("{} / 6", self.bars[i]),
-                prop(13.0),
+                prop(12.5),
                 if skills_ok { TEXT_DIM } else { TEXT_MUTED },
             );
         }
-        // Bouton enregistrer
-        let bw = 226.0;
-        let btn = Rect::from_min_size(
-            Pos2::new(x1 - 22.0 - bw, r.max.y - 18.0 - 40.0),
-            Vec2::new(bw, 40.0),
-        );
         let enabled = skills_ok;
         let bh = enabled && Self::hov(ui, btn);
         p.rect_filled(
@@ -2279,7 +2201,7 @@ impl App {
             btn.center(),
             Align2::CENTER_CENTER,
             "Save skills",
-            bold(13.5),
+            bold(13.0),
             if enabled {
                 DARK_ON_ACCENT
             } else {
@@ -2320,7 +2242,7 @@ impl App {
         p.text(
             Pos2::new(r.min.x + 22.0, r.min.y + 57.0),
             Align2::LEFT_CENTER,
-            "Select garages to buy or enlarge. Small garage: 3 slots, large garage: 5.",
+            "Select garages to buy or enlarge. Choose 1 to 5 slots; ETS2 has 1, 3 and 5-slot garages.",
             prop(12.5),
             TEXT_MUTED,
         );
@@ -2331,7 +2253,7 @@ impl App {
                 s.garages
                     .iter()
                     .enumerate()
-                    .filter(|(_, g)| !g.large)
+                    .filter(|(_, g)| !(g.owned && g.slots >= 5))
                     .map(|(i, _)| i)
                     .collect()
             })
@@ -2383,7 +2305,7 @@ impl App {
             let Some(st) = self.state.as_ref() else { break };
             let Some(g) = st.garages.get(gi) else { break };
             let owned_g = g.owned;
-            let large_g = g.large;
+            let g_slots = g.slots;
             let g_status = g.status;
             let id = g.id.clone();
             let ry = ty0 + vis as f32 * ROW_PITCH + ROW_PITCH / 2.0;
@@ -2391,11 +2313,11 @@ impl App {
                 Pos2::new(list_x0 - 6.0, ry - ROW_PITCH / 2.0),
                 Vec2::new(x1 - 46.0 - (list_x0 - 6.0), ROW_PITCH),
             );
-            if Self::hov(ui, row) && !large_g {
+            if Self::hov(ui, row) && !(owned_g && g_slots >= 5) {
                 rowp.rect_filled(row.shrink2(Vec2::new(0.0, 1.0)), 8.0, ROW_BG);
             }
             let cb = Rect::from_center_size(Pos2::new(list_x0 + 9.0, ry), Vec2::new(18.0, 18.0));
-            let can = !large_g;
+            let can = !(owned_g && g_slots >= 5);
             let checked = can && self.gar_checks.get(gi).copied().unwrap_or(false);
             if checked {
                 rowp.rect_filled(cb, 5.0, ACCENT);
@@ -2427,35 +2349,49 @@ impl App {
                 if owned_g { TEXT } else { TEXT_MUTED },
             );
             let (stxt, scol) = if !owned_g {
-                ("Not owned", TEXT_MUTED)
-            } else if large_g {
-                ("Large · 5 slots", OK_GREEN)
+                ("Not owned".to_string(), TEXT_MUTED)
             } else {
-                match g_status {
-                    2 => ("Small · 3 slots", TEXT_DIM),
-                    6 | 1 => ("Mini · 1 slot", TEXT_DIM),
-                    _ => ("Owned", TEXT_DIM),
-                }
+                let (kind, col) = if g_status == 3 {
+                    ("Large", OK_GREEN)
+                } else {
+                    match g_status {
+                        2 => ("Small", TEXT_DIM),
+                        6 | 1 => ("Mini", TEXT_DIM),
+                        _ => ("Owned", TEXT_DIM),
+                    }
+                };
+                let txt = if g_slots > 0 {
+                    format!(
+                        "{} · {} slot{}",
+                        kind,
+                        g_slots,
+                        if g_slots > 1 { "s" } else { "" }
+                    )
+                } else {
+                    kind.to_string()
+                };
+                (txt, col)
             };
             rowp.text(
                 Pos2::new(x1 - 88.0, ry),
                 Align2::RIGHT_CENTER,
-                stxt,
+                &stxt,
                 prop(13.0),
                 scol,
             );
-            if !large_g && Self::hit(ui, row) {
+            if can && Self::hit(ui, row) {
                 *act = Some(Act::GarageRow(gi));
             }
         }
         // Boutons bas
+        let target_slots = self.gar_buy_slots;
         let sel_enlarge = eligible
             .iter()
             .filter(|&&i| {
                 self.state
                     .as_ref()
                     .and_then(|s| s.garages.get(i))
-                    .map_or(false, |g| g.owned)
+                    .map_or(false, |g| g.owned && g.slots < target_slots)
                     && self.gar_checks.get(i).copied().unwrap_or(false)
             })
             .count();
@@ -2589,26 +2525,24 @@ impl App {
         if buy_on && Self::hit(ui, buy_btn) {
             *act = Some(Act::BuyGarages);
         }
-        // Taille des garages achetés : petit (3 places) ou grand (5 places)
-        let seg_w = 100.0;
+        // Nombre de places des garages achetés ou agrandis : de 1 à 5
+        let seg_w = 44.0;
         let seg_gap = 4.0;
-        let seg_x = x1 - 22.0 - (seg_w * 2.0 + seg_gap);
+        let seg_x = x1 - 22.0 - (seg_w * 5.0 + seg_gap * 4.0);
         p.text(
             Pos2::new(seg_x - 9.0, by1 + 20.0),
             Align2::RIGHT_CENTER,
-            "Buying:",
+            "Slots:",
             prop(12.5),
             TEXT_MUTED,
         );
-        for (i, (label, is_large)) in [("Small · 3", false), ("Large · 5", true)]
-            .iter()
-            .enumerate()
-        {
+        for i in 0..5 {
+            let n = i + 1;
             let sr = Rect::from_min_size(
                 Pos2::new(seg_x + i as f32 * (seg_w + seg_gap), by1),
                 Vec2::new(seg_w, 40.0),
             );
-            let on = self.gar_buy_large == *is_large;
+            let on = self.gar_buy_slots == n;
             let sh = !on && Self::hov(ui, sr);
             if on {
                 p.rect_filled(sr, 10.0, ACCENT_SOFT);
@@ -2619,12 +2553,12 @@ impl App {
             p.text(
                 sr.center(),
                 Align2::CENTER_CENTER,
-                *label,
-                if on { bold(13.0) } else { prop(13.0) },
+                &format!("{}", n),
+                if on { bold(13.5) } else { prop(13.5) },
                 if on { ACCENT } else if sh { TEXT } else { TEXT_DIM },
             );
             if !on && Self::hit(ui, sr) {
-                *act = Some(Act::GarageSize(*is_large));
+                *act = Some(Act::GarageSlots(n));
             }
         }
     }
